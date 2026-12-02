@@ -1,5 +1,5 @@
-<script type="module" crossorigin src="./assets/index-gJzKyLc5.js"></script>
-<link rel="stylesheet" crossorigin href="./assets/index-DalAXenQ.css">
+<script type="module" crossorigin src="./assets/index-DbhWyaGQ.js"></script>
+<link rel="stylesheet" crossorigin href="./assets/index-DYCSF2Rk.css">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ERC tools — project shell</title>
@@ -90,6 +90,8 @@
       <div class="storage" id="storage"></div>
       <div class="storage" id="workspace"></div>
     </section>
+    <!-- references-2026-12-02: always reachable, including with no project open. -->
+    <button class="raillink" id="openReferences" type="button">References and credits</button>
   </aside>
 
   <main>
@@ -142,6 +144,8 @@
       <button class="tab" role="tab" data-view="notes"    aria-selected="false">Notes</button>
       <button class="tab" role="tab" data-view="handoff"  aria-selected="false">Handoff</button>
       <button class="tab" role="tab" data-view="share"    aria-selected="false">Share</button>
+      <!-- references-2026-12-02: methods, papers, software and data the suite builds on (references.ts). -->
+      <button class="tab" role="tab" data-view="references" aria-selected="false">References</button>
     </div>
 
     <section id="view-workflow">
@@ -350,6 +354,9 @@
 
     <!-- Share: a shared workspace - publish, pull, people. shareView.ts fills it. -->
     <section id="view-share" class="hidden"></section>
+
+    <!-- References and credits (references-2026-12-02): references.ts fills it; shown with or without a project. -->
+    <section id="view-references" class="hidden"></section>
   </main>
 </div>
 
