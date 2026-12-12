@@ -1,0 +1,42 @@
+# Weekly national fire totals for webtools/fire_stats (fire-stats step 2).
+# Lives in tsuga11/landscape-dst at .github/workflows/fire-weekly.yml, with the script at
+# .github/scripts/fire_weekly.py. Writes webtools/fire_data/current.json and nfn_history.json.
+name: Fire weekly totals
+
+on:
+  schedule:
+    - cron: "17 23 * * 5" # Fridays 23:17 UTC, after NIFC's Friday National Fire News
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fire-weekly
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: |
+            .github
+            webtools/fire_data
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Read National Fire News and WFIGS
+        run: python .github/scripts/fire_weekly.py webtools/fire_data
+      - name: Commit if changed
+        run: |
+          git config user.name "fire-weekly"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add webtools/fire_data
+          if git diff --cached --quiet; then echo "No change."; exit 0; fi
+          git commit -m "Fire weekly totals $(date -u +%F)"
+          for i in 1 2 3; do git pull --rebase && git push && exit 0; sleep 10; done
+          exit 1
