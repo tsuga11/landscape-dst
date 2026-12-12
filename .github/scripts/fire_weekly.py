@@ -6,8 +6,9 @@
 Writes OUT_DIR/current.json (read by the app) and appends to OUT_DIR/nfn_history.json:
   - this year's fires and acres to date, and acres against the ten-year average for the same date,
     parsed from NIFC National Fire News;
-  - this year's wildfire acres in WFIGS, cumulative by week of discovery, through the same date
-    (the shape of the year's line; the app scales it to NIFC's total).
+  - this year's wildfire acres in WFIGS, cumulative by week of discovery, through the same date,
+    nationally and for each state of origin (the shape of the year's line; the app scales it to the
+    year's total).
 
 Standard library only. Exits non-zero, writing nothing, when National Fire News cannot be read,
 so a failed week shows as a failed run and the last good file stays in place.
@@ -91,14 +92,15 @@ def week_of(d: dt.date) -> int:
     return min(WEEKS - 1, (d.timetuple().tm_yday - 1) // 7)
 
 
-def wfigs_week_cum(as_of: dt.date) -> list:
-    """Wildfire acres by week of discovery, cumulative, Jan 1 through as_of."""
+def wfigs_week_cum(as_of: dt.date) -> tuple:
+    """Wildfire acres by week of discovery, cumulative, Jan 1 through as_of: national, and by state of origin."""
     weekly = [0.0] * WEEKS
+    by_state = {}
     offset = 0
     while True:
         q = urllib.parse.urlencode({
             "where": "IncidentTypeCategory = 'WF'",
-            "outFields": "FireDiscoveryDateTime,IncidentSize",
+            "outFields": "FireDiscoveryDateTime,IncidentSize,POOState",
             "returnGeometry": "false",
             "orderByFields": "OBJECTID",
             "resultOffset": offset,
@@ -116,17 +118,25 @@ def wfigs_week_cum(as_of: dt.date) -> list:
                 continue
             d = dt.datetime.fromtimestamp(t / 1000, dt.timezone.utc).date()
             if d.year == as_of.year and d <= as_of:
-                weekly[week_of(d)] += float(size)
+                w = week_of(d)
+                weekly[w] += float(size)
+                m = re.match(r"^(?:US-)?([A-Z]{2})$", str(a.get("POOState") or "").strip().upper())
+                if m:
+                    by_state.setdefault(m.group(1), [0.0] * WEEKS)[w] += float(size)
         offset += len(feats)
         print(f"  WFIGS: {offset} incidents read", flush=True)
         if not feats or not j.get("exceededTransferLimit"):
             break
     end = week_of(as_of)
-    cum, total = [], 0.0
-    for w in range(end + 1):
-        total += weekly[w]
-        cum.append(round(total))
-    return cum
+
+    def cumulate(series):
+        out, total = [], 0.0
+        for w in range(end + 1):
+            total += series[w]
+            out.append(round(total))
+        return out
+
+    return cumulate(weekly), {st: cumulate(v) for st, v in sorted(by_state.items())}
 
 
 def main(out_dir: str) -> None:
@@ -147,7 +157,7 @@ def main(out_dir: str) -> None:
         rec["acresVsTenYearSameDate"] = snap["acresVsTenYearSameDate"]
     rec["source"] = "NIFC National Fire News"
     try:
-        rec["weekCum"] = wfigs_week_cum(dt.date.fromisoformat(snap["asOf"]))
+        rec["weekCum"], rec["stateWeekCum"] = wfigs_week_cum(dt.date.fromisoformat(snap["asOf"]))
     except Exception as e:  # noqa: BLE001 - the totals still stand without the line's shape
         print(f"WARNING: WFIGS weekly shape skipped: {e}", flush=True)
     rec["fetched"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
