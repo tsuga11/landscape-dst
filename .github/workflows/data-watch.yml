@@ -1,0 +1,49 @@
+# Monthly check for new data behind webtools/fire_stats: MTBS perimeters, the MTBS severity image
+# service and Annual NLCD. Opens a GitHub issue (which GitHub emails you) when a source gains a year.
+# Lives in tsuga11/landscape-dst at .github/workflows/data-watch.yml, with the script at
+# .github/scripts/data_watch.py. Keeps its last answers in webtools/fire_data/watch.json.
+name: Fire data watch
+
+on:
+  schedule:
+    - cron: "41 14 3 * *" # the 3rd of each month, 14:41 UTC
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: fire-data-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: |
+            .github
+            webtools/fire_data
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check the sources
+        run: python .github/scripts/data_watch.py webtools/fire_data/watch.json
+      - name: Open an issue if there's new data
+        if: hashFiles('watch_issue.md') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh issue create --title "New fire data available ($(date -u +%Y-%m))" --body-file watch_issue.md
+      - name: Save what was seen
+        run: |
+          git config user.name "fire-data-watch"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add webtools/fire_data/watch.json
+          if git diff --cached --quiet; then echo "No change."; exit 0; fi
+          git commit -m "Fire data watch $(date -u +%F)"
+          for i in 1 2 3; do git pull --rebase && git push && exit 0; sleep 10; done
+          exit 1
