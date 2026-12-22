@@ -1,4 +1,4 @@
-<script type="module" crossorigin src="./assets/index-Ng9iU64p.js"></script>
+<script type="module" crossorigin src="./assets/index-DlXOnOVP.js"></script>
 <link rel="stylesheet" crossorigin href="./assets/index-dIAvypqa.css">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -62,7 +62,7 @@
       project's files live - as a panel of its own, so its figures read as about
       the workspace rather than about the project that is open.
 
-      Upload project opens a handoff package (.zip) or a shared recipe (.json)
+      Upload project opens a handoff package or model package (.zip), or a shared recipe (.json)
       as a new project; it also takes a dropped file (main.ts).
     -->
     <h3>Start</h3>
@@ -73,7 +73,8 @@
       </button>
       <button class="raildrop" id="uploadProject" type="button">
         <span class="t">Open a project file</span>
-        <span class="d">Drop a handoff package (.zip) or a shared recipe (.json), or click to browse.</span>
+        <!-- model-package-card-2026-12-22 -->
+        <span class="d">Drop a handoff package or a model package (.zip), or a shared recipe (.json), or click to browse.</span>
       </button>
       <input type="file" id="uploadProjectFile" accept=".zip,.json" hidden>
     </div>
@@ -120,7 +121,7 @@
       <!-- shell-csv-2026-11-17: tables too; a picked table opens the join dialog, as a dropped one does. -->
       <input type="file" id="file" accept=".tif,.tiff,.geojson,.fgb,.zip,.json,.csv,.tsv,.parquet" multiple hidden>
       <b>Drop GeoTIFFs to start</b>
-      <span class="dropline">or vector files (GeoJSON, FlatGeobuf), a table to join (CSV, TSV, Parquet), a handoff package (.zip) or shared recipe (.json) - or click to choose. Everything stays on this machine.</span>
+      <span class="dropline">or vector files (GeoJSON, FlatGeobuf), a table to join (CSV, TSV, Parquet), a handoff or model package (.zip) or shared recipe (.json) - or click to choose. Everything stays on this machine.</span>
       <p class="why" id="dropWhy"></p>
     </div>
 
