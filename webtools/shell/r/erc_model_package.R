@@ -63,6 +63,13 @@ AUTHOR <- ""
 PACKAGE_LAYERS <- TRUE
 LAYER_SIMPLIFY_M <- 30
 LAYER_CELL <- 270
+# Ramps by zone (zone-ramps-2026-12-23), for a model whose ramps vary by zone (the export has zone_ramps.csv): each
+# unit's zone. ZONES: a polygon file of the zones ("path" or "path|layer"), each unit taking the zone covering most
+# of its area; NULL to read ZONE_FIELD from the units. EPA ecoregions carry Levels I-III (Level II is NA_L2CODE).
+ZONES <- NULL
+ZONE_FIELD <- "NA_L2CODE"
+ZONE_NAME_FIELD <- "NA_L2NAME"
+ZONE_MIN_UNITS <- 20 # RAMPS = "propose": a zone with fewer units keeps the default ramp
 
 if (exists(".SETTINGS", inherits = FALSE)) for (k in names(.SETTINGS)) assign(k, .SETTINGS[[k]])
 
@@ -527,6 +534,70 @@ for (p in plan) {
 }
 
 # =====================================================================================================================
+# 5b. Zones (ramps by zone, zone-ramps-2026-12-23)
+# =====================================================================================================================
+zone_sortkey <- function(k) vapply(k, function(x) {
+  parts <- regmatches(x, gregexpr("[0-9]+|[^0-9]+", x))[[1]]
+  paste(ifelse(grepl("^[0-9]+$", parts), formatC(as.numeric(parts), width = 12, flag = "0", format = "f", digits = 0), parts), collapse = "")
+}, "", USE.NAMES = FALSE)
+zkey <- NULL
+zone_labels <- list()
+has_zone_ramps <- length(model$zoneCalibration) > 0
+if (has_zone_ramps || !is.null(ZONES)) {
+  zstep <- file.path(OUT_DIR, "steps", "zones.rds")
+  zsig <- list(ZONES, ZONE_FIELD, ZONE_NAME_FIELD, UNITS, length(ids))
+  zc <- if (file.exists(zstep)) readRDS(zstep) else NULL
+  if (!is.null(zc) && identical(zc$sig, zsig)) {
+    zkey <- zc$zkey
+    zone_labels <- zc$labels
+    say("Zones reused from ", zstep)
+  } else if (!is.null(ZONES)) {
+    say("Zones: each unit by the zone covering most of its area, from ", ZONES)
+    zs <- read_vec(ZONES)
+    zf <- field_in(names(zs), ZONE_FIELD)
+    if (is.null(zf)) stop("The zones have no ", ZONE_FIELD, " field. Fields: ", paste(setdiff(names(zs), attr(zs, "sf_column")), collapse = ", "))
+    nf <- field_in(names(zs), ZONE_NAME_FIELD)
+    zs$.key <- erc_zone_key(zs[[zf]])
+    zs <- zs[!is.na(zs$.key), ]
+    if (!is.null(nf)) for (i in seq_len(nrow(zs))) if (is.null(zone_labels[[zs$.key[i]]])) zone_labels[[zs$.key[i]]] <- as.character(zs[[nf]][i])
+    zz <- st_sf(.key = zs$.key, geometry = st_geometry(st_transform(zs, CRS_WORK)))
+    zbad <- !st_is_valid(zz)
+    zbad[is.na(zbad)] <- TRUE
+    if (any(zbad)) st_geometry(zz)[zbad] <- st_make_valid(st_geometry(zz)[zbad])
+    uu <- st_sf(.uid = seq_len(nrow(units_w)), geometry = st_geometry(units_w))
+    ix <- suppressWarnings(st_intersection(uu, zz))
+    if (!nrow(ix)) stop("No unit meets the zones in ", ZONES, ": check that they cover the units.")
+    ag <- stats::aggregate(list(a = as.numeric(st_area(ix))), by = list(uid = ix$.uid, key = ix$.key), FUN = sum)
+    zkey <- rep(NA_character_, nrow(units_w))
+    ties <- 0
+    for (g in split(ag, ag$uid)) {
+      best <- g$key[g$a > 0 & g$a == max(g$a)]
+      if (!length(best)) next
+      if (length(best) > 1) {
+        ties <- ties + 1
+        best <- best[order(zone_sortkey(best))]
+      }
+      zkey[g$uid[1]] <- best[1]
+    }
+    if (ties) say("  ", ties, " units split evenly between zones: the lower code taken")
+  } else {
+    zf <- field_in(names(units), ZONE_FIELD)
+    if (is.null(zf)) stop("The model's ramps vary by zone: set ZONES to a polygon file of the zones (e.g. EPA ecoregions), or give the units a ", ZONE_FIELD, " field.")
+    zkey <- erc_zone_key(units[[zf]])
+    nf <- field_in(names(units), ZONE_NAME_FIELD)
+    if (!is.null(nf)) for (i in which(!is.na(zkey))) if (is.null(zone_labels[[zkey[i]]])) zone_labels[[zkey[i]]] <- as.character(units[[nf]][i])
+  }
+  saveRDS(list(sig = zsig, zkey = zkey, labels = zone_labels), zstep)
+  zn <- table(zkey)
+  say(sprintf("Zones: %s units in %d zones; %s in none (default ramps)", format(sum(!is.na(zkey)), big.mark = ","), length(zn), format(sum(is.na(zkey)), big.mark = ",")))
+  if (has_zone_ramps) {
+    known <- unique(unlist(lapply(model$zoneCalibration, names)))
+    missing_z <- setdiff(known, names(zn))
+    if (length(missing_z)) say("  Zone ramps for zones none of these units are in (not used): ", paste(head(missing_z, 10), collapse = ", "))
+  }
+}
+
+# =====================================================================================================================
 # 6. Ramps and scores
 # =====================================================================================================================
 proposed <- character()
@@ -547,9 +618,36 @@ for (p in plan) {
   proposed <- c(proposed, m)
 }
 if (length(proposed)) say("Ramps proposed from these units' values (p10 to p90): ", paste(proposed, collapse = ", "))
+# Zone ramps (zone-ramps-2026-12-23): with RAMPS = "propose", each zone of a metric that has zone ramps gets its own
+# p10 to p90 from its own units, in the default ramp's direction, as Propose by zone does in the tool. Zone ramps set
+# by hand are kept, and zones with fewer than ZONE_MIN_UNITS units keep the default. Optimal ranges are kept as they are.
+if (RAMPS == "propose" && !is.null(zkey) && has_zone_ramps) {
+  zmade <- 0
+  for (m in names(model$zoneCalibration)) {
+    base <- model$calibration[[m]]
+    v <- values[[m]]
+    if (is.null(v) || is.null(base) || !is.null(base$trueTo)) next
+    down <- isTRUE(base$trueAt < base$falseAt)
+    for (k in unique(stats::na.omit(zkey))) {
+      had <- model$zoneCalibration[[m]][[k]]
+      if (!is.null(had) && !identical(had$source, "proposed")) next
+      vk <- v[!is.na(zkey) & zkey == k]
+      vk <- vk[is.finite(vk)]
+      if (length(vk) < ZONE_MIN_UNITS) next
+      q <- signif(unname(stats::quantile(vk, c(0.1, 0.9))), 4)
+      if (q[1] == q[2]) next
+      z <- if (down) list(falseAt = q[2], trueAt = q[1]) else list(falseAt = q[1], trueAt = q[2])
+      if (!is.null(base$transform) && !identical(base$transform$kind, "rank")) z$transform <- list(kind = base$transform$kind)
+      z$source <- "proposed"
+      model$zoneCalibration[[m]][[k]] <- z
+      zmade <- zmade + 1
+    }
+  }
+  if (zmade) say("Zone ramps proposed from each zone's units (p10 to p90): ", zmade)
+}
 
 data <- as.data.frame(values, check.names = FALSE)
-truth <- erc_score(model, data)
+truth <- erc_score(model, data, zones = zkey)
 pts <- erc_points(truth)
 root <- model$rootId
 say(sprintf("Scored %s units: %s with a score at the root (%s)", format(nrow(units), big.mark = ","), format(sum(!is.na(pts[[root]])), big.mark = ","),
@@ -565,6 +663,18 @@ out <- data.frame(id = ids, check.names = FALSE)
 names(out) <- idf
 if (!is.null(nmf)) out[[nmf]] <- as.character(units[[nmf]])
 for (m in names(values)) out[[m]] <- values[[m]]
+# Each unit's zone (zone-ramps-2026-12-23), as a column, and in the model so the tool scores with it on import.
+if (!is.null(zkey)) {
+  out$z_zone <- zkey
+  model$zones <- c(
+    list(source = list(kind = "field", field = "z_zone"), assign = "majority"),
+    if (length(zone_labels)) list(labels = zone_labels),
+    list(minUnits = ZONE_MIN_UNITS, units = as.list(setNames(zkey[!is.na(zkey)], ids[!is.na(zkey)])), assignedAt = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"))
+  )
+} else if (!is.null(model$zones)) {
+  # Zones named the export's units, not these: dropped, with their assignment.
+  model$zones <- NULL
+}
 scores <- list()
 for (id in names(pts)) {
   cn <- paste0(if (identical(model$nodes[[id]]$kind, "data")) "t_" else "s_", id)
@@ -582,6 +692,7 @@ js(model, "model.json")
 columns <- list()
 columns[[idf]] <- list(label = UNIT_ID, sensitive = FALSE)
 if (!is.null(nmf)) columns[[nmf]] <- list(label = "Name", sensitive = FALSE)
+if (!is.null(zkey)) columns$z_zone <- list(label = paste0("Zone (ramps by zone", if (!is.null(ZONES)) paste0(", from ", basename(sub("\\|.*$", "", ZONES)), " ", ZONE_FIELD) else "", ")"), sensitive = FALSE)
 for (p in plan) {
   if (is.null(values[[p$column]])) next
   r <- p$row

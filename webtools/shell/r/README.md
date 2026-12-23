@@ -60,3 +60,9 @@ R packages: `install.packages(c("sf", "terra", "exactextractr", "jsonlite", "zip
   are planar in equal-area Albers (the browser's are on the sphere).
 - Sensitive data (NACC, Riverscape, TNC FRCN): the package holds their values. Keep it on your machine.
 - Memory: if R stalls, stop it, raise `TILES`, set `LINE_ASSIGN = "point"` for huge line networks, run again.
+- Ramps by zone: when the model's ramps vary by zone (the export has `zone_ramps.csv`), set `ZONES` to a polygon file
+  of the same zones over the larger area (EPA ecoregions carry Levels I-III; Level II is `NA_L2CODE`) and
+  `ZONE_FIELD` to its code field; each unit takes the zone covering most of its area. Or give the units a
+  `ZONE_FIELD` column and leave `ZONES` as NULL. With `RAMPS = "propose"`, each zone gets its own p10-p90 (zone
+  ramps set by hand are kept; zones with fewer than `ZONE_MIN_UNITS` units keep the default). The package carries
+  each unit's zone (`z_zone`), so the tool scores with the same zones.
