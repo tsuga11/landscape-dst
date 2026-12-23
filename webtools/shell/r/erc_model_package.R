@@ -57,6 +57,12 @@ ASK <- interactive() # ask for missing files with a file picker; FALSE: stop wit
 PACKAGE_ZIP <- file.path(OUT_DIR, "model_package.zip")
 TITLE <- NULL # the package's title; NULL: the model's name and the units
 AUTHOR <- ""
+# Data layers in the package (package-layers-2026-12-23): display copies of each source the model read, for the Shell
+# map and the viewer (overlays, filters): vectors with the fields the model reads (lines and polygons simplified by
+# LAYER_SIMPLIFY_M), rasters resampled to LAYER_CELL m in CRS_WORK. FALSE for none.
+PACKAGE_LAYERS <- TRUE
+LAYER_SIMPLIFY_M <- 30
+LAYER_CELL <- 270
 
 if (exists(".SETTINGS", inherits = FALSE)) for (k in names(.SETTINGS)) assign(k, .SETTINGS[[k]])
 
@@ -598,6 +604,96 @@ js(list(units = UNITS, unit_id = UNIT_ID, ramps = RAMPS, crs_work = CRS_WORK, ti
         sources = lapply(plan, function(p) list(how = p$how, path = p$path %||% NULL)), proposed = I(proposed)),
    file.path("provenance", "settings.json"))
 writeLines(log_lines, file.path(pkg, "provenance", "run_log.txt"))
+# Data layers (package-layers-2026-12-23): one display copy per source, written once to <OUT_DIR>/layers
+layer_info <- list()
+if (isTRUE(PACKAGE_LAYERS)) {
+  dir.create(file.path(OUT_DIR, "layers"), showWarnings = FALSE)
+  dir.create(file.path(pkg, "layers"), showWarnings = FALSE)
+  say("Data layers for the package")
+  srcs <- list()
+  for (p in plan) {
+    if (!p$how %in% c("file", "cog", "fgb", "arcgis") || is.null(p$path) || (p$how == "file" && is_table_path(p$path))) next
+    k <- p$path
+    r <- p$row
+    flds <- c(cell(r, "field"), cell(r, "weight"), cell(r, "join_source"), vapply(parse_where(cell(r, "where")), function(cl) cl$field, ""))
+    raster <- p$how == "cog" || cell(r, "expects") == "raster" || (p$how == "file" && is_raster_path(p$path))
+    if (is.null(srcs[[k]])) srcs[[k]] <- list(p = p, fields = character(), raster = raster, classes = FALSE, sensitive = FALSE, label = cell(r, "source") %||% basename(k))
+    srcs[[k]]$fields <- unique(c(srcs[[k]]$fields, flds[nzchar(flds)]))
+    srcs[[k]]$classes <- srcs[[k]]$classes || nzchar(cell(r, "where")) || startsWith(cell(r, "summary"), "share")
+    srcs[[k]]$sensitive <- srcs[[k]]$sensitive || cell(r, "sensitive") != "no"
+  }
+  used <- character()
+  for (k in names(srcs)) {
+    sx <- srcs[[k]]
+    key <- gsub("[^A-Za-z0-9_]+", "_", tolower(sx$label))
+    while (key %in% used) key <- paste0(key, "_2")
+    used <- c(used, key)
+    out <- file.path(OUT_DIR, "layers", paste0(key, if (sx$raster) ".tif" else ".fgb"))
+    ok <- tryCatch({
+      if (!file.exists(out)) {
+        if (sx$raster) {
+          rr <- terra::rast(if (sx$p$how == "cog") paste0("/vsicurl/", k) else k)[[1]]
+          nd <- suppressWarnings(as.numeric(cell(sx$p$row, "nodata")))
+          if (is.finite(nd)) terra::NAflag(rr) <- nd
+          box <- terra::ext(terra::vect(st_transform(st_as_sfc(st_bbox(units_w)), terra::crs(rr))))
+          rr <- terra::crop(rr, box)
+          tmpl <- terra::rast(terra::ext(terra::vect(st_as_sfc(st_bbox(units_w)))), resolution = LAYER_CELL, crs = paste0("EPSG:", CRS_WORK))
+          rr <- terra::project(rr, tmpl, method = if (sx$classes) "near" else "average")
+          terra::writeRaster(rr, out, overwrite = TRUE, gdal = c("COMPRESS=DEFLATE", "TILED=YES"))
+        } else {
+          tmp <- file.path(OUT_DIR, "layers", paste0(key, "_work.gpkg"))
+          unlink(tmp)
+          n <- 0
+          put_part <- function(f) {
+            if (is.null(f) || !nrow(f)) return()
+            keepf <- unique(unlist(lapply(sx$fields, function(x) field_in(names(f), x))))
+            f <- st_transform(f[, keepf], CRS_WORK)
+            if (!all(st_geometry_type(f) %in% c("POINT", "MULTIPOINT")) && LAYER_SIMPLIFY_M > 0) {
+              f <- st_simplify(f, preserveTopology = TRUE, dTolerance = LAYER_SIMPLIFY_M)
+              f <- f[!st_is_empty(f), ]
+            }
+            if (nrow(f)) st_write(st_transform(f, 4326), tmp, layer = key, append = file.exists(tmp), quiet = TRUE)
+            n <<- n + nrow(f)
+          }
+          if (sx$p$how == "arcgis") {
+            put_part(read_arcgis(k, as.numeric(st_bbox(st_transform(units_w, 4326))), cell(sx$p$row, "server_where") %||% "1=1"))
+          } else {
+            spec <- if (sx$p$how == "fgb") paste0("/vsicurl/", k) else k
+            lcrs <- tryCatch(layer_crs(spec), error = function(e) NULL)
+            boxes <- tile_boxes(units_w, max(1, TILES))
+            for (b in seq_along(boxes)) {
+              f <- read_vec(spec, wkt = if (is.null(lcrs)) NULL else box_wkt(boxes[[b]], lcrs))
+              if (!nrow(f)) next
+              pt <- suppressWarnings(st_point_on_surface(st_geometry(st_transform(f, CRS_WORK))))
+              inb <- lengths(st_intersects(pt, boxes[[b]])) > 0
+              if (any(inb)) put_part(f[inb, ])
+            }
+          }
+          if (!n) stop("nothing inside the units")
+          sf::gdal_utils("vectortranslate", tmp, out, options = c("-f", "FlatGeobuf", "-nln", key))
+          unlink(tmp)
+        }
+      }
+      TRUE
+    }, error = function(e) { say("  layer ", sx$label, " not made: ", conditionMessage(e)); FALSE })
+    if (!ok) next
+    file.copy(out, file.path(pkg, "layers", basename(out)), overwrite = TRUE)
+    info <- list(file = paste0("layers/", basename(out)), name = sx$label, kind = if (sx$raster) "raster" else "vector",
+                 bytes = file.size(out), sensitive = sx$sensitive, source = sx$label)
+    if (!sx$raster) {
+      g <- st_layers(out)
+      info$geometryType <- as.character(unlist(g$geomtype)[1])
+      info$features <- g$features[1]
+      info$fields <- I(sx$fields)
+    } else {
+      info$cell <- LAYER_CELL
+      info$classes <- sx$classes
+    }
+    say(sprintf("  layer %s: %s, %.1f MB", sx$label, if (sx$raster) paste0(LAYER_CELL, " m raster") else paste(format(info$features, big.mark = ","), "features"), file.size(out) / 1e6))
+    layer_info[[length(layer_info) + 1]] <- info
+  }
+  if (length(layer_info)) js(layer_info, "layers.json")
+}
 title <- TITLE %||% paste0(model$name, " | ", basename(strsplit(UNITS, "|", fixed = TRUE)[[1]][1]))
 js(list(
   format = "erc-model-package", formatVersion = 1, title = title, author = AUTHOR,
@@ -605,9 +701,10 @@ js(list(
   units = list(file = "units.fgb", idField = idf, nameField = nmf %||% NULL, count = nrow(u_out)),
   model = "model.json", columns = "columns.json", scores = scores, scale = "0-100",
   sensitive = any(vapply(columns, function(c) isTRUE(c$sensitive), logical(1))),
-  files = list(list(path = "units.fgb", role = "units"), list(path = "model.json", role = "model"), list(path = "columns.json", role = "columns"),
+  files = Filter(Negate(is.null), list(list(path = "units.fgb", role = "units"), list(path = "model.json", role = "model"), list(path = "columns.json", role = "columns"),
                list(path = "provenance/metrics.csv", role = "provenance"), list(path = "provenance/settings.json", role = "provenance"),
-               list(path = "provenance/run_log.txt", role = "provenance"))
+               list(path = "provenance/run_log.txt", role = "provenance"),
+               if (length(layer_info)) list(path = "layers.json", role = "layers")))
 ), "manifest.json")
 
 dir.create(dirname(PACKAGE_ZIP), showWarnings = FALSE, recursive = TRUE)
