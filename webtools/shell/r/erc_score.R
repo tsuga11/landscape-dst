@@ -30,7 +30,28 @@ erc_model <- function(m) {
   if (is.null(m$rootId) || is.null(m$nodes)) stop("Not a logic network model: it has no rootId or nodes.")
   if (is.null(m$nodes[[m$rootId]])) stop("The model's root (", m$rootId, ") is not among its nodes.")
   if (is.null(m$calibration)) m$calibration <- list()
+  # Ramps by zone (zone-ramps-2026-12-23): metric -> zone key -> curve, keys normalized as the tool does.
+  if (!is.null(m$zoneCalibration)) {
+    m$zoneCalibration <- lapply(m$zoneCalibration, function(z) {
+      if (!length(z)) return(z)
+      setNames(z, erc_zone_key(names(z)))
+    })
+  }
   m
+}
+
+#' Zone keys normalized as the tool does (zone-ramps-2026-12-23): text trimmed and lower case, a whole number written
+#' with ".0" without it; NA for no value. Numbers are written as JavaScript writes them (6.2, 7, not 7.0).
+erc_zone_key <- function(v) {
+  if (is.null(v)) return(character())
+  if (is.factor(v)) v <- as.character(v)
+  k <- if (is.numeric(v)) {
+    vapply(v, function(x) if (is.finite(x)) format(x, digits = 15, scientific = FALSE, trim = TRUE) else NA_character_, character(1), USE.NAMES = FALSE)
+  } else trimws(as.character(v))
+  k[!is.na(k) & k == ""] <- NA_character_
+  w <- !is.na(k) & grepl("^-?[0-9]+\\.0+$", k)
+  k[w] <- sub("\\.0+$", "", k[w])
+  tolower(k)
 }
 
 # ---- Ramps, bands and transforms (evaluate.ts) ------------------------------------------------------------------
@@ -231,10 +252,19 @@ erc_truth_from_scale <- function(scale, v) {
 #' links read). Returns a data frame of truths (-1..1, NA = undetermined), one column per node, root first.
 #' `declared`: a named list of metric -> scale ("fuzzy_0_100", "fuzzy_neg1_1", "unit") for bands already
 #' standardized, which bypass their ramps.
-erc_score <- function(model, data, declared = list()) {
+#' `zones` (zone-ramps-2026-12-23): each row's zone, for models with ramps by zone: a vector as long as `data`, or the
+#' name of a column of `data`. A row in a zone with its own ramp for a metric is scored on it; other rows on the
+#' default. NULL: every row on the defaults.
+erc_score <- function(model, data, declared = list(), zones = NULL) {
   model <- erc_model(model)
   if (inherits(data, "sf")) data <- sf::st_drop_geometry(data)
   data <- as.data.frame(data)
+  if (is.character(zones) && length(zones) == 1 && nrow(data) != 1) {
+    if (!zones %in% names(data)) stop("No column ", zones, " in the data for the zones.")
+    zones <- data[[zones]]
+  }
+  zkey <- if (is.null(zones)) NULL else erc_zone_key(if (is.list(zones)) vapply(zones, function(z) if (is.null(z)) NA_character_ else as.character(z), character(1)) else zones)
+  if (!is.null(zkey) && length(zkey) != nrow(data)) stop("zones has ", length(zkey), " values for ", nrow(data), " rows.")
   nodes <- model$nodes
   # Rows switched off are left out, and so are references to them and to nodes not in the model.
   live <- names(nodes)[!vapply(nodes, function(n) isTRUE(n$off), logical(1))]
@@ -257,11 +287,20 @@ erc_score <- function(model, data, declared = list()) {
       if (!is.null(m) && m %in% names(data)) {
         raw <- suppressWarnings(as.numeric(data[[m]]))
         raw[!is.finite(raw)] <- NA_real_
+        zc <- model$zoneCalibration[[m]]
         if (!is.null(declared[[m]])) {
           v <- erc_truth_from_scale(declared[[m]], raw)
-        } else if (!is.null(model$calibration[[m]])) {
-          v <- erc_curve_truth(raw, model$calibration[[m]])
-        } # no ramp: undetermined, not a guess
+        } else {
+          if (!is.null(model$calibration[[m]])) v <- erc_curve_truth(raw, model$calibration[[m]])
+          # no ramp: undetermined, not a guess
+          if (!is.null(zkey) && length(zc)) {
+            # Rows in a zone with its own ramp for this metric are scored on it.
+            for (k in names(zc)) {
+              w <- which(!is.na(zkey) & zkey == k)
+              if (length(w)) v[w] <- erc_curve_truth(raw[w], zc[[k]])
+            }
+          }
+        }
       }
     } else {
       kids <- kids_of(id)
