@@ -1,5 +1,5 @@
-<script type="module" crossorigin src="./assets/index-DCoONkze.js"></script>
-<link rel="stylesheet" crossorigin href="./assets/index-DIWbz8WR.css">
+<script type="module" crossorigin src="./assets/index-Bf5Rhe3a.js"></script>
+<link rel="stylesheet" crossorigin href="./assets/index-DnkwQGLv.css">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ERC tools — project shell</title>
@@ -273,6 +273,12 @@
           <div class="mws-split" id="mwsSplit" role="separator" aria-orientation="vertical" title="Drag to resize the contents; double-click to reset"></div>
         </aside>
         <div class="mapwrap">
+          <!-- Map, Table or Graphs in the middle, one at a time (shell-map-tabs-2026-12-24); mapWorkspace.ts switches them. -->
+          <div class="mws-ctabs" role="tablist" aria-label="Map, table or graphs">
+            <button type="button" role="tab" class="mws-tab on" data-center="map" aria-selected="true">Map</button>
+            <button type="button" role="tab" class="mws-tab" data-center="table" aria-selected="false">Table</button>
+            <button type="button" role="tab" class="mws-tab" data-center="graphs" aria-selected="false">Graphs</button>
+          </div>
           <div class="mapchrome">
             <div class="field">
               <label for="basemap">Basemap</label>
