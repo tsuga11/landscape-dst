@@ -1,5 +1,5 @@
-<script type="module" crossorigin src="./assets/index-JQpQ5Tjl.js"></script>
-<link rel="stylesheet" crossorigin href="./assets/index-dIAvypqa.css">
+<script type="module" crossorigin src="./assets/index-9m2itrvq.js"></script>
+<link rel="stylesheet" crossorigin href="./assets/index-DhY5J1t5.css">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ERC tools — project shell</title>
@@ -222,6 +222,11 @@
     </section>
 
     <section id="view-layers" class="hidden">
+      <!-- Table view of the Map tab (shell-map-2026-12-24): the old Layers tab, reached from under the map's list. -->
+      <div class="mws-tablehead">
+        <button type="button" class="secondary mini" id="layersBack">← Back to the map</button>
+        <h2 class="panel-title">All layers</h2>
+      </div>
       <!-- In a card, from @erc/ui's components.css: a recessed header row, rules
            between rows and a hover fill. The table does not scroll inside it -
            names wrap instead - so the row menu can open past its bottom edge. -->
@@ -236,23 +241,38 @@
       <p class="note" id="layerNote"></p>
     </section>
 
+    <!--
+      The Map tab is one workspace (shell-map-2026-12-24): the contents on the left - Layers, and Add data with
+      the uploads and the data from the web - the map and its data drawer in the middle, and the picked layer's
+      panel on the right (Style, Filter, Tools, About). It fits the window, so only the panels scroll.
+      The Layers table is Table view, under the list. mapWorkspace.ts lays it out; main.ts fills it.
+    -->
     <section id="view-map" class="hidden">
-      <div class="maprow">
+      <div class="maprow mapws">
+        <aside class="mws-left" aria-label="Contents">
+          <div class="mws-tabs" role="tablist" aria-label="Contents">
+            <button type="button" role="tab" class="mws-tab on" id="mwsTabLayers" aria-selected="true" aria-controls="mwsLayers">Layers <span class="mws-count" id="mwsLayerCount"></span></button>
+            <button type="button" role="tab" class="mws-tab" id="mwsTabAdd" aria-selected="false" aria-controls="mwsAdd">+ Add data</button>
+          </div>
+          <div class="maplayers" id="mwsLayers" role="tabpanel" aria-labelledby="mwsTabLayers">
+            <div id="mapList"></div>
+            <p class="note" id="mapNote"></p>
+            <div class="mws-foot">
+              <span>Top of the list draws on top.</span>
+              <button type="button" class="ghost mini" id="mwsTableBtn">Table view</button>
+            </div>
+          </div>
+          <div class="mws-add" id="mwsAdd" role="tabpanel" aria-labelledby="mwsTabAdd" hidden>
+            <div class="mws-addbtns">
+              <button type="button" class="mws-addbtn" id="mwsUpload"><b>Upload files</b><span>GeoTIFF, GeoJSON, FlatGeobuf, or a table to join</span></button>
+              <button type="button" class="mws-addbtn" id="mwsPackage"><b>Model package</b><span>A .zip from the R runner or a handoff</span></button>
+            </div>
+            <p class="why mws-addnote">Data from the web, for this project's area. What you add goes to Layers.</p>
+            <div id="mapAdd"></div>
+          </div>
+          <div class="mws-split" id="mwsSplit" role="separator" aria-orientation="vertical" title="Drag to resize the contents; double-click to reset"></div>
+        </aside>
         <div class="mapwrap">
-          <!--
-            Above the map, labelled.
-
-            They were under it, which put the controls that affect the whole map
-            below the thing they affect and read as an afterthought. Above,
-            labelled, in a row is the house pattern — the logic network, zonal
-            and prioritize all do it, and this was the last one that did not.
-
-            The basemap options are *not* listed here. They are written by
-            `main.ts` from `BASEMAP_OPTIONS` in `@erc/geo`: this list said light,
-            dark, satellite, none while the shared table had five, so the shell
-            was the one tool that could not offer OpenStreetMap. A hardcoded
-            copy beside a shared source of truth drifts quietly.
-          -->
           <div class="mapchrome">
             <div class="field">
               <label for="basemap">Basemap</label>
@@ -279,11 +299,7 @@
           <div id="mapCanvas"></div>
           <div class="mapscale" id="mapScale"></div>
         </div>
-        <div class="maplayers">
-          <h2>Layers</h2>
-          <div id="mapList"></div>
-          <p class="note" id="mapNote"></p>
-        </div>
+        <aside class="mws-right" id="layerPanel" aria-label="Layer details" hidden></aside>
       </div>
     </section>
 
